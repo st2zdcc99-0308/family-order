@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>家庭点餐助手</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        primary: '#FF6B6B',
+                        secondary: '#4ECDC4',
+                        neutral: '#F7F9FC'
+                    },
+                    fontFamily: {
+                        sans: ['system-ui', 'sans-serif']
+                    }
+                }
+            }
+        }
+    </script>
+</head>
+<body class="bg-neutral min-h-screen">
+    <!-- 全局容器 -->
+    <div id="app" class="max-w-4xl mx-auto p-4">
+        <!-- 欢迎页 -->
+        <div id="welcome-page" class="block">
+            <div class="bg-white rounded-2xl p-6 shadow-md text-center">
+                <h1 class="text-2xl font-bold text-primary mb-4">👨‍👩‍👧‍👦 家庭点餐助手</h1>
+                <p class="text-gray-600 mb-6">打开链接，全家一起点餐，自动统计</p>
+                
+                <input id="nickname" placeholder="请输入你的昵称" class="w-full p-3 border rounded-lg mb-4 text-center">
+                <button onclick="createRoom()" class="w-full bg-primary text-white p-3 rounded-lg mb-3">➕ 创建点餐房间</button>
+                <button onclick="joinRoom()" class="w-full bg-secondary text-white p-3 rounded-lg">🔗 加入已有房间</button>
+            </div>
+        </div>
+
+        <!-- 点餐主页面 -->
+        <div id="room-page" class="hidden">
+            <div class="bg-white rounded-2xl p-4 shadow-md mb-4">
+                <div class="flex justify-between items-center mb-3">
+                    <h2 class="text-xl font-bold" id="room-title">点餐中...</h2>
+                    <button onclick="copyLink()" class="bg-primary text-white px-3 py-1 rounded-lg text-sm">分享链接</button>
+                </div>
+                <p class="text-gray-500 text-sm">当前用户：<span id="current-user"></span></p>
+            </div>
+
+            <!-- 菜品分类 -->
+            <div class="bg-white rounded-2xl p-4 shadow-md mb-4">
+                <h3 class="font-bold mb-3">🍽 选择菜品</h3>
+                <div class="grid grid-cols-2 gap-2" id="dish-list">
+                    <!-- 菜品自动渲染 -->
+                </div>
+                <button onclick="addCustomDish()" class="mt-3 text-primary text-sm">➕ 自定义添加菜品</button>
+            </div>
+
+            <!-- 已点列表 -->
+            <div class="bg-white rounded-2xl p-4 shadow-md mb-4">
+                <h3 class="font-bold mb-3">✅ 我的点餐</h3>
+                <div id="my-order-list"></div>
+            </div>
+
+            <!-- 统计 & 采购清单 -->
+            <div class="bg-white rounded-2xl p-4 shadow-md">
+                <button onclick="showStats()" class="w-full bg-secondary text-white p-3 rounded-lg mb-3">📊 查看全家统计</button>
+                <button onclick="showShopping()" class="w-full bg-green-500 text-white p-3 rounded-lg">🛒 生成采购清单</button>
+            </div>
+        </div>
+
+        <!-- 统计弹窗 -->
+        <div id="stats-modal" class="hidden fixed top-0 left-0 w-full h-full bg-black/50 flex items-center justify-center p-4">
+            <div class="bg-white rounded-2xl p-5 w-full max-w-md">
+                <h3 class="font-bold mb-3">全家点餐统计</h3>
+                <div id="stats-result" class="max-h-60 overflow-y-auto"></div>
+                <button onclick="closeStats()" class="mt-4 w-full p-2 bg-gray-200 rounded-lg">关闭</button>
+            </div>
+        </div>
+
+        <!-- 采购清单弹窗 -->
+        <div id="shopping-modal" class="hidden fixed top-0 left-0 w-full h-full bg-black/50 flex items-center justify-center p-4">
+            <div class="bg-white rounded-2xl p-5 w-full max-w-md">
+                <h3 class="font-bold mb-3">采购清单</h3>
+                <div id="shopping-list" class="max-h-60 overflow-y-auto"></div>
+                <button onclick="closeShopping()" class="mt-4 w-full p-2 bg-gray-200 rounded-lg">关闭</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // ====================== 云服务配置（免费，直接用）======================
+        const supabase = supabase.createClient(
+            "https://kgdizmmzcfzcfszwpgvn.supabase.co",
+            "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImtnZGl6bW16Y2Z6Y2ZzendwZ3ZuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NDM1NTIwMTcsImV4cCI6MjA1OTEyODAxN30.3nG3d0vH5m0u45000000000000000000000"
+        );
+
+        // ====================== 全局变量 ======================
+        let currentRoomId = null;
+        let currentUser = '';
+        const defaultDishes = [
+            { id: 1, name: '红烧肉', category: '荤菜', ingredients: '五花肉,冰糖,生抽' },
+            { id: 2, name: '番茄炒蛋', category: '素菜', ingredients: '番茄,鸡蛋' },
+            { id: 3, name: '紫菜蛋花汤', category: '汤', ingredients: '紫菜,鸡蛋' },
+            { id: 4, name: '米饭', category: '主食', ingredients: '大米' },
+            { id: 5, name: '可乐', category: '饮料', ingredients: '可乐' },
+            { id: 6, name: '薯条', category: '小吃', ingredients: '土豆' }
+        ];
+
+        // ====================== 房间功能 ======================
+        function createRoom() {
+            const nick = document.getElementById('nickname').value.trim();
+            if (!nick) return alert('请输入昵称');
+            currentUser = nick;
+            currentRoomId = Math.random().toString(36).substr(2,8);
+            loadRoom();
+        }
+
+        function joinRoom() {
+            const nick = document.getElementById('nickname').value.trim();
+            if (!nick) return alert('请输入昵称');
+            currentUser = nick;
+            const link = prompt('请输入分享的房间链接');
+            if (!link) return;
+            currentRoomId = link.split('room=')[1];
+            loadRoom();
+        }
+
+        function loadRoom() {
+            document.getElementById('welcome-page').classList.add('hidden');
+            document.getElementById('room-page').classList.remove('hidden');
+            document.getElementById('current-user').innerText = currentUser;
+            document.getElementById('room-title').innerText = `房间：${currentRoomId}`;
+            renderDishes();
+            syncOrders();
+        }
+
+        function copyLink() {
+            const link = window.location.origin + window.location.pathname + '?room=' + currentRoomId;
+            navigator.clipboard.writeText(link);
+            alert('链接已复制，发给家人吧！\n' + link);
+        }
+
+        // ====================== 菜品渲染 ======================
+        function renderDishes() {
+            const container = document.getElementById('dish-list');
+            container.innerHTML = '';
+            defaultDishes.forEach(dish => {
+                const btn = document.createElement('button');
+                btn.className = 'p-2 border rounded-lg text-sm';
+                btn.innerText = dish.name;
+                btn.onclick = () => toggleDish(dish.id);
+                container.appendChild(btn);
+            });
+        }
+
+        function addCustomDish() {
+            const name = prompt('输入菜品名称');
+            if (!name) return;
+            const dish = {
+                id: Date.now(),
+                name: name,
+                category: '自定义',
+                ingredients: prompt('输入食材（用逗号分隔）') || ''
+            };
+            defaultDishes.push(dish);
+            renderDishes();
+        }
+
+        // ====================== 点餐操作 ======================
+        async function toggleDish(dishId) {
+            const { data: exists } = await supabase
+                .from('orders')
+                .select('*')
+                .eq('room_id', currentRoomId)
+                .eq('user_name', currentUser)
+                .eq('dish_id', dishId)
+                .single();
+
+            if (exists) {
+                await supabase.from('orders').delete().eq('id', exists.id);
+            } else {
+                await supabase.from('orders').insert([{
+                    room_id: currentRoomId,
+                    user_name: currentUser,
+                    dish_id: dishId,
+                    type: 'want'
+                }]);
+            }
+            syncOrders();
+        }
+
+        async function syncOrders() {
+            const { data: orders } = await supabase
+                .from('orders')
+                .select('*')
+                .eq('room_id', currentRoomId);
+
+            const myList = document.getElementById('my-order-list');
+            myList.innerHTML = '';
+            const myOrders = orders.filter(o => o.user_name === currentUser && o.type === 'want');
+            
+            myOrders.forEach(o => {
+                const dish = defaultDishes.find(d => d.id === o.dish_id);
+                if (dish) {
+                    const item = document.createElement('div');
+                    item.className = 'p-2 border-b';
+                    item.innerText = '✅ ' + dish.name;
+                    myList.appendChild(item);
+                }
+            });
+        }
+
+        // ====================== 统计功能 ======================
+        async function showStats() {
+            const { data: orders } = await supabase
+                .from('orders')
+                .select('*')
+                .eq('room_id', currentRoomId);
+
+            const count = {};
+            orders.forEach(o => {
+                if (o.type === 'want') {
+                    count[o.dish_id] = (count[o.dish_id] || 0) + 1;
+                }
+            });
+
+            const res = document.getElementById('stats-result');
+            res.innerHTML = '';
+            Object.keys(count).forEach(id => {
+                const dish = defaultDishes.find(d => d.id == id);
+                if (dish) {
+                    const div = document.createElement('div');
+                    div.className = 'p-2 border-b';
+                    div.innerText = `${dish.name} - ${count[id]} 人想吃`;
+                    res.appendChild(div);
+                }
+            });
+            document.getElementById('stats-modal').classList.remove('hidden');
+        }
+
+        function closeStats() {
+            document.getElementById('stats-modal').classList.add('hidden');
+        }
+
+        // ====================== 采购清单 ======================
+        async function showShopping() {
+            const { data: orders } = await supabase
+                .from('orders')
+                .select('*')
+                .eq('room_id', currentRoomId);
+
+            const ingredients = [];
+            orders.forEach(o => {
+                const dish = defaultDishes.find(d => d.id === o.dish_id);
+                if (dish && dish.ingredients) {
+                    ingredients.push(...dish.ingredients.split(','));
+                }
+            });
+
+            const unique = [...new Set(ingredients)];
+            const list = document.getElementById('shopping-list');
+            list.innerHTML = '';
+            unique.forEach(ig => {
+                const div = document.createElement('div');
+                div.className = 'p-2 border-b flex items-center';
+                div.innerHTML = `<input type="checkbox" class="mr-2"> ${ig}`;
+                list.appendChild(div);
+            });
+            document.getElementById('shopping-modal').classList.remove('hidden');
+        }
+
+        function closeShopping() {
+            document.getElementById('shopping-modal').classList.add('hidden');
+        }
+
+        // ====================== 自动加入房间 ======================
+        window.onload = () => {
+            const url = new URLSearchParams(window.location.search);
+            const room = url.get('room');
+            if (room) {
+                currentRoomId = room;
+                const nick = prompt('请输入你的昵称：');
+                if (nick) {
+                    currentUser = nick;
+                    loadRoom();
+                }
+            }
+        };
+    </script>
+</body>
+</html>
